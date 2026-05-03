@@ -1,0 +1,327 @@
+{
+  "nbformat": 4,
+  "nbformat_minor": 0,
+  "metadata": {
+    "colab": {
+      "provenance": [],
+      "gpuType": "A100"
+    },
+    "kernelspec": {
+      "name": "python3",
+      "display_name": "Python 3"
+    },
+    "language_info": {
+      "name": "python"
+    },
+    "accelerator": "GPU"
+  },
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": 1,
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "MTOj-s4bylx8",
+        "outputId": "cf985731-4841-49a2-8bee-55c0aa75172d"
+      },
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Using Colab cache for faster access to the 'waste-classification-data' dataset.\n",
+            "Path to dataset files: /kaggle/input/waste-classification-data\n"
+          ]
+        }
+      ],
+      "source": [
+        "import kagglehub\n",
+        "\n",
+        "# Download latest version\n",
+        "path = kagglehub.dataset_download(\"techsash/waste-classification-data\")\n",
+        "\n",
+        "print(\"Path to dataset files:\", path)"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "import os\n",
+        "os.listdir(\"/kaggle/input/waste-classification-data/DATASET\")"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "AS-ySRHR2twJ",
+        "outputId": "14b94a94-f708-4fa6-9c2a-8f4a9e5681c6"
+      },
+      "execution_count": 2,
+      "outputs": [
+        {
+          "output_type": "execute_result",
+          "data": {
+            "text/plain": [
+              "['TEST', 'TRAIN']"
+            ]
+          },
+          "metadata": {},
+          "execution_count": 2
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#kütüphaneleri yükle\n",
+        "import numpy as np\n",
+        "import pandas as pd\n",
+        "import matplotlib.pyplot as plt\n",
+        "import seaborn as sns\n",
+        "import cv2\n",
+        "\n",
+        "import tensorflow as tf\n",
+        "from tensorflow.keras import layers, models\n",
+        "\n",
+        "path = kagglehub.dataset_download(\"techsash/waste-classification-data\")\n",
+        "\n",
+        "TRAIN_PATH = os.path.join(path, \"DATASET\", \"TRAIN\")\n",
+        "TEST_PATH = os.path.join(path, \"DATASET\", \"TEST\")\n",
+        "\n",
+        "\n",
+        "#ayarlamalar\n",
+        "IMG_SIZE = 224 #resim boyutu\n",
+        "BATCH_SIZE = 32 #her seferde kac resim işlenecek\n",
+        "\n",
+        "\n",
+        "print(\"EGITIM VERISI YUKLENIIOYR\")\n",
+        "train_ds = tf.keras.utils.image_dataset_from_directory(\n",
+        "    TRAIN_PATH,\n",
+        "    validation_split=None,    #test ayrı, bölmeye gerek yok\n",
+        "    image_size=(IMG_SIZE, IMG_SIZE),\n",
+        "    batch_size=BATCH_SIZE,    #yukarıdan aldık\n",
+        "    shuffle=True,             #ezberlememesi için sırayı karıstırma işlemi\n",
+        "    seed=123                  #rastgelelik için başlangıç değeridir.\n",
+        ")\n",
+        "\n",
+        "print(\"TEST VERISI YUKLENIYOR\")\n",
+        "val_ds = tf.keras.utils.image_dataset_from_directory(\n",
+        "    TEST_PATH,\n",
+        "    validation_split=None,\n",
+        "    image_size=(IMG_SIZE, IMG_SIZE),\n",
+        "    batch_size=BATCH_SIZE,\n",
+        "    shuffle=False, #test için karıstırmaya gerek yok\n",
+        ")\n",
+        "\n",
+        "class_names=train_ds.class_names\n",
+        "print(class_names)"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "c13qoSCg8nxk",
+        "outputId": "16a6e227-0ddd-4656-a292-5e9f36baa3da"
+      },
+      "execution_count": 3,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Using Colab cache for faster access to the 'waste-classification-data' dataset.\n",
+            "EGITIM VERISI YUKLENIIOYR\n",
+            "Found 22564 files belonging to 2 classes.\n",
+            "TEST VERISI YUKLENIYOR\n",
+            "Found 2513 files belonging to 2 classes.\n",
+            "['O', 'R']\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "#performans ayarı\n",
+        "\n",
+        "AUTOTUNE = tf.data.AUTOTUNE\n",
+        "## Veriyi önbelleğe al (cache) ve sonraki adımı hazırla (prefetch)\n",
+        "train_ds = train_ds.cache().shuffle(1000).prefetch(buffer_size=AUTOTUNE)\n",
+        "val_ds = val_ds.cache().prefetch(buffer_size=AUTOTUNE)"
+      ],
+      "metadata": {
+        "id": "TDKgf6GlBPFu"
+      },
+      "execution_count": 4,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "inputs = tf.keras.Input(shape=(IMG_SIZE, IMG_SIZE, 3))\n",
+        "\n",
+        "#Ön İşleme\n",
+        "x = tf.keras.layers.Rescaling(1./127.5, offset=-1)(inputs)\n",
+        "\n",
+        "#MobileNet\n",
+        "base_model = tf.keras.applications.MobileNetV2(\n",
+        "    input_shape=(IMG_SIZE, IMG_SIZE, 3),\n",
+        "    include_top=False,\n",
+        "    weights='imagenet'\n",
+        ")\n",
+        "base_model.trainable = False\n",
+        "\n",
+        "#Gövdeyi bağla (training=False diyerek kilitliyoruz)\n",
+        "x = base_model(x, training=False)\n",
+        "\n",
+        "#Kafa Kısmı (Sınıflandırma)\n",
+        "x = tf.keras.layers.GlobalAveragePooling2D()(x)\n",
+        "x = tf.keras.layers.Dropout(0.2)(x)\n",
+        "outputs = tf.keras.layers.Dense(2, activation='softmax')(x)\n",
+        "\n",
+        "model = tf.keras.Model(inputs, outputs)\n",
+        "# Derle\n",
+        "model.compile(\n",
+        "    optimizer=tf.keras.optimizers.Adam(learning_rate=0.0001),\n",
+        "    loss=tf.keras.losses.SparseCategoricalCrossentropy(),\n",
+        "    metrics=['accuracy']\n",
+        ")"
+      ],
+      "metadata": {
+        "id": "rw0cYyWwEPYO"
+      },
+      "execution_count": 12,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "EPOCHS = 10\n",
+        "#eğitim kısmı:\n",
+        "history = model.fit(\n",
+        "    train_ds,\n",
+        "    validation_data=val_ds,\n",
+        "    epochs=EPOCHS,\n",
+        "    verbose = 1\n",
+        ")\n",
+        "# .keras formatı hatalara karşı daha sağlamdır\n",
+        "model.save(\"ecosort_model.keras\")\n",
+        "\n",
+        "from google.colab import files\n",
+        "files.download(\"ecosort_model.keras\")"
+      ],
+      "metadata": {
+        "id": "1NYDJAj-HJrE",
+        "colab": {
+          "base_uri": "https://localhost:8080/",
+          "height": 386
+        },
+        "outputId": "fafeae89-7c31-4f0d-b1be-4c659a16c037"
+      },
+      "execution_count": 11,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Epoch 1/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m29s\u001b[0m 28ms/step - accuracy: 0.6945 - loss: 0.6045 - val_accuracy: 0.8973 - val_loss: 0.2457\n",
+            "Epoch 2/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9013 - loss: 0.2567 - val_accuracy: 0.9176 - val_loss: 0.2049\n",
+            "Epoch 3/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 11ms/step - accuracy: 0.9222 - loss: 0.2117 - val_accuracy: 0.9196 - val_loss: 0.1932\n",
+            "Epoch 4/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 11ms/step - accuracy: 0.9237 - loss: 0.2000 - val_accuracy: 0.9200 - val_loss: 0.1908\n",
+            "Epoch 5/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9312 - loss: 0.1822 - val_accuracy: 0.9172 - val_loss: 0.1999\n",
+            "Epoch 6/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9331 - loss: 0.1813 - val_accuracy: 0.9240 - val_loss: 0.1876\n",
+            "Epoch 7/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9360 - loss: 0.1710 - val_accuracy: 0.9172 - val_loss: 0.2051\n",
+            "Epoch 8/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9367 - loss: 0.1697 - val_accuracy: 0.9276 - val_loss: 0.1814\n",
+            "Epoch 9/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9399 - loss: 0.1642 - val_accuracy: 0.9280 - val_loss: 0.1817\n",
+            "Epoch 10/10\n",
+            "\u001b[1m706/706\u001b[0m \u001b[32m━━━━━━━━━━━━━━━━━━━━\u001b[0m\u001b[37m\u001b[0m \u001b[1m7s\u001b[0m 10ms/step - accuracy: 0.9406 - loss: 0.1598 - val_accuracy: 0.9172 - val_loss: 0.2022\n"
+          ]
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Javascript object>"
+            ],
+            "application/javascript": [
+              "\n",
+              "    async function download(id, filename, size) {\n",
+              "      if (!google.colab.kernel.accessAllowed) {\n",
+              "        return;\n",
+              "      }\n",
+              "      const div = document.createElement('div');\n",
+              "      const label = document.createElement('label');\n",
+              "      label.textContent = `Downloading \"${filename}\": `;\n",
+              "      div.appendChild(label);\n",
+              "      const progress = document.createElement('progress');\n",
+              "      progress.max = size;\n",
+              "      div.appendChild(progress);\n",
+              "      document.body.appendChild(div);\n",
+              "\n",
+              "      const buffers = [];\n",
+              "      let downloaded = 0;\n",
+              "\n",
+              "      const channel = await google.colab.kernel.comms.open(id);\n",
+              "      // Send a message to notify the kernel that we're ready.\n",
+              "      channel.send({})\n",
+              "\n",
+              "      for await (const message of channel.messages) {\n",
+              "        // Send a message to notify the kernel that we're ready.\n",
+              "        channel.send({})\n",
+              "        if (message.buffers) {\n",
+              "          for (const buffer of message.buffers) {\n",
+              "            buffers.push(buffer);\n",
+              "            downloaded += buffer.byteLength;\n",
+              "            progress.value = downloaded;\n",
+              "          }\n",
+              "        }\n",
+              "      }\n",
+              "      const blob = new Blob(buffers, {type: 'application/binary'});\n",
+              "      const a = document.createElement('a');\n",
+              "      a.href = window.URL.createObjectURL(blob);\n",
+              "      a.download = filename;\n",
+              "      div.appendChild(a);\n",
+              "      a.click();\n",
+              "      div.remove();\n",
+              "    }\n",
+              "  "
+            ]
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Javascript object>"
+            ],
+            "application/javascript": [
+              "download(\"download_d9a0f8bf-7535-4068-ae4a-fa8f1e552835\", \"ecosort_model.keras\", 9653950)"
+            ]
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [],
+      "metadata": {
+        "id": "CLqWABlOxnvT"
+      },
+      "execution_count": null,
+      "outputs": []
+    }
+  ]
+}
